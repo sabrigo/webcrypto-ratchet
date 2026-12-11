@@ -1,6 +1,6 @@
 # webcrypto-ratchet: design note
 
-Describes the protocol as implemented in v0.7.3 (`src/x3dh.js`, `src/ratchet.js`). Written for
+Describes the protocol as implemented in v0.7.4 (`src/x3dh.js`, `src/ratchet.js`). Written for
 reviewers: it states the key schedule and state machine, then lists every place the design
 departs from Signal's published specifications, then the points I am least sure about.
 
@@ -101,7 +101,10 @@ all frames have the same overhead (2,369 bytes) whether or not they trigger a ra
 Trial-decrypt the header with: current `HK_r`, then `NHK_r` (implies a ratchet turn), then each
 distinct header key held in the skipped-key store. Skipped message keys are stored with their
 header key, capped at `maxSkip` (default 1000) both per jump and in total, evicted FIFO, with no
-time-based expiry. All state changes made while processing a frame are rolled back unless the
+time-based expiry. Keys are also kept for at most `maxSkippedGenerations` (default 5) ratchet
+generations; older generations are dropped whole, which bounds the trial decryptions an
+unauthenticated frame can cause. A frame whose header decrypts under a skipped-store header key
+but whose message key is not in the store is rejected without touching the current chain. All state changes made while processing a frame are rolled back unless the
 body's GCM tag verifies. `encrypt`/`decrypt` calls on a session are serialised.
 
 ## 4. Deviations from Signal's specifications
@@ -117,7 +120,7 @@ body's GCM tag verifies. `encrypt`/`decrypt` calls on a session are serialised.
 | D7 | Header-encryption variant: `SK`, `HK_a`, `NHK_b` are separate outputs of the handshake. | `HK_a`, `NHK_b` are derived from `SK`, and `SK` is also used directly as `RK_0`. `SK` therefore appears once as HKDF IKM (empty salt) and once as HKDF salt. |
 | D8 | `KDF_CK` uses constant inputs (`0x01`, `0x02`). | Inputs include the message counter. |
 | D9 | AEAD is AES-CBC + HMAC with derived IV (libsignal). | AES-256-GCM with random IVs. Header keys are reused across a sending epoch (≤ 2^32 frames) under random 96-bit IVs. |
-| D10 | Initial message is defined by the spec and authenticated under `SK`. | Handshake metadata transport is left to the application. If the initiator's first ratchet keys are sent alongside it in the clear, they are authenticated only implicitly (first frame fails to decrypt on mismatch). |
+| D10 | Initial message is defined by the spec and authenticated under `SK`. | Handshake metadata transport is left to the application. If the initiator's first ratchet keys are sent alongside it in the clear, they are authenticated only implicitly (first frame fails to decrypt on mismatch). Section 7 proposes a format; it is not implemented. |
 
 ## 5. Open questions
 
@@ -134,10 +137,47 @@ body's GCM tag verifies. `encrypt`/`decrypt` calls on a session are serialised.
    risk when the 32-byte and 1184-byte keys differ in length?
 4. **Reuse of `PQSPK_B` as initial KEM ratchet key (3.1).** Two encapsulations per session
    against a long-lived, cross-session key. Any issue beyond the IND-CCA bound?
-5. **Skipped-key retention (3.5).** FIFO eviction only. How much does the absence of time-based
-   deletion weaken forward secrecy in practice?
+5. **Skipped-key retention (3.5).** FIFO eviction and a generation cap only. How much does the
+   absence of time-based deletion weaken forward secrecy in practice?
+6. **Initial message (D10, section 7).** Is the proposed format, with the recipient deferring its
+   first ratchet step until the first frame authenticates, enough, or should the handshake
+   transcript also be bound into the KDF?
 
 ## 6. Out of scope
 
 Transport, prekey distribution, identity verification, session persistence, group messaging,
 deniability claims, and side-channel resistance of the JavaScript runtime.
+
+## 7. Proposal: initial handshake message (not implemented)
+
+This section is a proposal for review, not current behaviour. Today the application chooses how
+to carry `IK_A`, `EK_A`, `ct0` and the initiator's first ratchet keys (D10).
+
+Proposed wire format, sent by the initiator once, followed immediately by its first frame:
+
+```
+InitMessage = version        (1 byte, 0x01)
+            ‖ IK_A           (32)
+            ‖ EK_A           (32)
+            ‖ len ‖ SPK_id   (1-byte length, then application-chosen bytes)
+            ‖ len ‖ PQSPK_id (as above)
+            ‖ len ‖ OPK_id   (as above; length 0 when no OPK was used)
+            ‖ ct0            (1088, ML-KEM-768 ciphertext)
+            ‖ frame_1        (first ratchet frame, section 3.4)
+```
+
+The initiator's first ratchet keys (`A_1`, `ek_A1`) and `ct_1` are **not** sent in the clear. They
+already travel inside `frame_1`'s encrypted header under `HK_a`, which is derived from `SK`. The
+recipient therefore calls `initAsRecipient` **without** `remoteRatchetPublic` (the deferred path the
+library already supports) and lets the first `decrypt` perform the ratchet step. If `IK_A`, `EK_A`,
+`ct0` or any prekey choice was tampered with, `SK` differs, the header fails to decrypt, and no
+state is changed. This gives the initial keys explicit AEAD authentication under `SK`, closing the
+implicit-authentication gap in D10, without a protocol change.
+
+Recipient rules: reject an unknown `version` or a `ct0` of the wrong length; look up the prekeys
+by id; delete the one-time prekey only after `frame_1` decrypts, because deleting it earlier lets
+anyone burn one-time prekeys with junk messages.
+
+Possible later change (would be a new protocol version, not wire-compatible): add
+`SHA-256(InitMessage without frame_1)` to the handshake KDF `info`, which also binds the prekey
+identifiers and answers part of open question 3.

@@ -51,8 +51,9 @@ No server-side plaintext processing is involved.
   list of deviations from Signal's specifications.
 - **Skipped-message-key handling**: messages that arrive out of order, or late from a chain
   that's since been superseded by one or more ratchet steps, still decrypt correctly via a
-  bounded cache (`maxSkip`, default 1000) instead of failing outright. Only a message whose key
-  is genuinely gone (already used, or older than the cache retains) is rejected.
+  bounded cache (`maxSkip`, default 1000 keys, across at most `maxSkippedGenerations`, default 5
+  ratchet generations) instead of failing outright. Only a message whose key is genuinely gone
+  (already used, or older than the cache retains) is rejected.
 - **Encrypted headers**: the ratchet public keys, KEM ciphertext, and message counters travel
   encrypted, under a key that itself rotates on every ratchet step (Signal's "Double Ratchet with
   header encryption" extension) — an observer of the wire frames sees only opaque ciphertext, not
@@ -224,6 +225,12 @@ console.log(text(plaintext)); // "hello"
 - **`maxSkip` bounds memory, not just correctness.** A message claiming a huge counter jump is
   rejected rather than allowed to force unbounded key derivation/caching — tune it down if your
   application doesn't need to tolerate long gaps.
+- **`maxSkippedGenerations` bounds work per forged frame.** A frame that doesn't open under the
+  current or next header key is trial-decrypted once per ratchet generation still held in the
+  skip cache, and anyone who can inject frames can send one. The cache keeps keys for at most
+  `maxSkippedGenerations` generations (default 5, like libsignal's limit on old receiving
+  chains); older generations' keys are dropped, so a message delayed past that many ratchet
+  steps is lost.
 - **You own key storage, transport, and identity verification.** This library derives secrets
   and encrypts/decrypts frames; it has no opinion on how you publish prekeys, authenticate that
   a public key really belongs to who you think it does, or persist session state across restarts.
@@ -289,7 +296,19 @@ decrypts afterward), must not advance or desync the ratchet when it rides a ratc
 frame (the session keeps working in both directions), and must not evict a skipped message's
 cached key. The wire-format tests pin that a frame is a single `Uint8Array` containing no
 verbatim key-material bytes, and that frames are constant-size for equal plaintexts whether or
-not they carry a ratchet step.
+not they carry a ratchet step. Two more pin the skip cache's limits: a replayed frame from a
+retired chain whose key was already used is rejected before any key is derived on the current
+chain, and the cache never holds keys for more than `maxSkippedGenerations` generations.
+
+`test/kdf-vectors.test.js` checks every key-derivation step (`src/kdf.js`: the handshake root
+secret, the header-key bootstrap, the root step and the chain step) against known-answer vectors
+in `test/vectors/kdf-vectors.json`. Those vectors are computed by `test/vectors/generate.py`, an
+independent Python implementation, so a wrong label, salt or input order fails even when two
+sessions of this library would still agree with each other. To regenerate them:
+
+```
+python3 test/vectors/generate.py
+```
 
 ## License
 
