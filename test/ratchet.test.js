@@ -635,3 +635,66 @@ test("a header with an unknown version byte is rejected even under the correct h
   await assert.rejects(() => bobSession.decrypt(forged), /Unable to decrypt message header/);
   assert.equal(text(await bobSession.decrypt(genuine)), "hi");
 });
+
+// --- WR-01: a replayed frame from a retired chain must not fall through to the current chain ---
+test("a consumed message from a retired chain is rejected before any work on the current chain", async () => {
+  const { aliceSession, bobSession } = await handshake(await createParty(), await createParty());
+
+  // Chain A: Bob decrypts m5 first (m0..m4 cached), then m4 (consumed). m0..m3 stay cached, so
+  // chain A's header key stays in the trial list.
+  const frames = [];
+  for (let i = 0; i < 6; i++) frames.push(await aliceSession.encrypt(bytes(`m${i}`)));
+  assert.equal(text(await bobSession.decrypt(frames[5])), "m5");
+  assert.equal(text(await bobSession.decrypt(frames[4])), "m4");
+
+  // One ratchet turn each way puts Bob on a new receive chain at counter 1.
+  assert.equal(text(await aliceSession.decrypt(await bobSession.encrypt(bytes("b0")))), "b0");
+  assert.equal(text(await bobSession.decrypt(await aliceSession.encrypt(bytes("n0")))), "n0");
+
+  let skipCalls = 0;
+  const originalSkip = bobSession._skipReceiveKeys.bind(bobSession);
+  bobSession._skipReceiveKeys = async (until) => {
+    skipCalls += 1;
+    return originalSkip(until);
+  };
+  const receiveCounter = bobSession.receiveCounter;
+  const cacheSize = bobSession.skippedKeys.size;
+
+  // Replaying m4 (counter 4 on chain A) used to be processed against Bob's current chain.
+  await assert.rejects(() => bobSession.decrypt(frames[4]), /Message key already used or unavailable/);
+  assert.equal(skipCalls, 0, "no keys are derived on the current chain");
+  assert.equal(bobSession.receiveCounter, receiveCounter);
+  assert.equal(bobSession.skippedKeys.size, cacheSize);
+
+  // The keys that are still cached for chain A keep working.
+  assert.equal(text(await bobSession.decrypt(frames[0])), "m0");
+});
+
+// --- WR-02: bound the trial decryptions an unauthenticated frame can cause ---
+test("the skipped-key cache keeps keys for at most maxSkippedGenerations ratchet generations", async () => {
+  const { aliceSession, bobSession } = await handshake(await createParty(), await createParty());
+  bobSession.maxSkippedGenerations = 2;
+
+  // Three generations, each leaving one skipped key behind in Bob's cache.
+  const late = [];
+  for (let generation = 0; generation < 3; generation++) {
+    late.push(await aliceSession.encrypt(bytes(`late${generation}`)));
+    assert.equal(text(await bobSession.decrypt(await aliceSession.encrypt(bytes(`now${generation}`)))), `now${generation}`);
+    assert.equal(text(await aliceSession.decrypt(await bobSession.encrypt(bytes(`reply${generation}`)))), `reply${generation}`);
+  }
+
+  const generations = new Set([...bobSession.skippedKeys.keys()].map((key) => key.slice(0, key.lastIndexOf(":"))));
+  assert.equal(generations.size, 2, "only the two newest generations are kept");
+
+  // The oldest generation's header key is gone, so its late frame can't even be opened.
+  await assert.rejects(() => bobSession.decrypt(late[0]), /Unable to decrypt message header/);
+  assert.equal(text(await bobSession.decrypt(late[1])), "late1");
+  assert.equal(text(await bobSession.decrypt(late[2])), "late2");
+});
+
+test("the constructor rejects a maxSkippedGenerations that isn't a positive integer", () => {
+  for (const value of [0, -1, 1.5, "5", null]) {
+    assert.throws(() => new DoubleRatchetSession({ maxSkippedGenerations: value }), /maxSkippedGenerations/);
+  }
+  assert.equal(new DoubleRatchetSession().maxSkippedGenerations, 5);
+});

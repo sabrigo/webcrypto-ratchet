@@ -26,24 +26,16 @@
 // is genuinely gone (already used, or older than the cache retains) fails. The cache also stores
 // each entry's header key, so a message skipped two or more ratchet generations ago can still be
 // recovered when it finally arrives (Signal's TrySkippedMessageKeysHE does the same).
-import {
-  dh,
-  hmac,
-  hkdf,
-  bytes,
-  concatBytes,
-  uint8ToBase64,
-  generateDhKeyPair,
-  exportRawPublic,
-} from "./primitives.js";
+import { dh, bytes, concatBytes, uint8ToBase64, generateDhKeyPair, exportRawPublic } from "./primitives.js";
+import { bootstrapHeaderKeys, kdfRootHE, kdfChainBytes } from "./kdf.js";
 import { generatePqKeyPair, pqEncapsulate, pqDecapsulate } from "./pq.js";
 
-const ROOT_INFO = bytes("webcrypto-ratchet-triple-ratchet-root-v3");
-const HEADER_KEY_BOOTSTRAP_INFO = bytes("webcrypto-ratchet-header-key-init-v2");
-const MESSAGE_LABEL = bytes("message:");
-const CHAIN_LABEL = bytes("chain:");
-const EMPTY_SALT = new Uint8Array(0);
 const DEFAULT_MAX_SKIP = 1000;
+// How many ratchet generations (distinct receive header keys) the skipped-key cache keeps keys
+// for. Every frame that fails under the current and next header keys is trial-decrypted once per
+// generation held, so this caps the work an unauthenticated frame can cause. libsignal likewise
+// keeps at most five old receiving chains per session.
+const DEFAULT_MAX_SKIPPED_GENERATIONS = 5;
 const DEFAULT_AAD_PREFIX = "ratchet-msg";
 
 // --- binary wire format (v1) ---
@@ -72,26 +64,10 @@ const BODY_IV_OFFSET = HEADER_CT_OFFSET + HEADER_CIPHERTEXT_LENGTH; // 2341
 const BODY_OFFSET = BODY_IV_OFFSET + IV_LENGTH; // 2353
 const MIN_FRAME_LENGTH = BODY_OFFSET + GCM_TAG_LENGTH; // 2369 -- empty plaintext still has a GCM tag
 
-async function kdfRootHE(rootKey, dhOutput, pqSharedSecret) {
-  const material = await hkdf(concatBytes(dhOutput, pqSharedSecret), rootKey, ROOT_INFO, 96);
-  return { root: material.slice(0, 32), chain: material.slice(32, 64), nextHeaderKey: material.slice(64, 96) };
-}
-
 async function kdfChain(chainKey, counter) {
-  const counterBytes = bytes(String(counter));
-  const messageKeyBytes = await hmac(chainKey, concatBytes(MESSAGE_LABEL, counterBytes));
-  const nextChain = await hmac(chainKey, concatBytes(CHAIN_LABEL, counterBytes));
+  const { messageKeyBytes, nextChain } = await kdfChainBytes(chainKey, counter);
   const messageKey = await crypto.subtle.importKey("raw", messageKeyBytes, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   return { messageKey, nextChain };
-}
-
-// Both parties independently derive the identical pair from the X3DH secret they already both
-// hold -- no extra round trip needed. Which value becomes "current" vs "next" on each side is
-// asymmetric (see initAsInitiator/initAsRecipient) -- that asymmetry, not the shared derivation
-// itself, is what makes the very first message in each direction decryptable.
-async function bootstrapHeaderKeys(sharedSecret) {
-  const material = await hkdf(sharedSecret, EMPTY_SALT, HEADER_KEY_BOOTSTRAP_INFO, 64);
-  return { sharedHka: material.slice(0, 32), sharedNhkb: material.slice(32, 64) };
 }
 
 function encodeHeader(dhPublic, pqPublic, pqCipherText, pn, n) {
@@ -176,11 +152,23 @@ export class DoubleRatchetSession {
    * @param {number} [options.maxSkip] - cap on how many message keys can be skipped/cached at
    *   once, both per-jump and in total (default 1000, matching Signal's own reference value).
    *   Guards against a malicious/corrupt counter forcing unbounded memory growth.
+   * @param {number} [options.maxSkippedGenerations] - cap on how many ratchet generations the
+   *   skipped-key cache keeps keys for (default 5). When a new generation would exceed it, every
+   *   cached key from the oldest generation is dropped. Bounds the trial decryptions an
+   *   unauthenticated frame can cause.
    * @param {string} [options.associatedDataPrefix] - domain-separation string mixed into the
    *   AES-GCM additional authenticated data alongside the counter and the header ciphertext.
    */
-  constructor({ maxSkip = DEFAULT_MAX_SKIP, associatedDataPrefix = DEFAULT_AAD_PREFIX } = {}) {
+  constructor({
+    maxSkip = DEFAULT_MAX_SKIP,
+    maxSkippedGenerations = DEFAULT_MAX_SKIPPED_GENERATIONS,
+    associatedDataPrefix = DEFAULT_AAD_PREFIX,
+  } = {}) {
+    if (!Number.isInteger(maxSkippedGenerations) || maxSkippedGenerations < 1) {
+      throw new Error("maxSkippedGenerations must be a positive integer");
+    }
     this.maxSkip = maxSkip;
+    this.maxSkippedGenerations = maxSkippedGenerations;
     this.associatedDataPrefix = associatedDataPrefix;
     this.rootKey = null;
     this.localRatchet = null;
@@ -358,6 +346,19 @@ export class DoubleRatchetSession {
       this.receiveChainKey = nextChain;
       this.receiveCounter += 1;
     }
+    this._pruneSkippedGenerations();
+  }
+
+  // Keys of one generation are cached together (only while that chain is the current receive
+  // chain), so the Map's insertion order is also generation age: the first ids seen are the oldest.
+  _pruneSkippedGenerations() {
+    const generations = new Set();
+    for (const key of this.skippedKeys.keys()) generations.add(key.slice(0, key.lastIndexOf(":")));
+    if (generations.size <= this.maxSkippedGenerations) return;
+    const dropped = new Set([...generations].slice(0, generations.size - this.maxSkippedGenerations));
+    for (const key of [...this.skippedKeys.keys()]) {
+      if (dropped.has(key.slice(0, key.lastIndexOf(":")))) this.skippedKeys.delete(key);
+    }
   }
 
   _cacheSkippedKey(headerKeyId, headerKey, counter, messageKey) {
@@ -428,6 +429,7 @@ export class DoubleRatchetSession {
     let header = null;
     let matchedHeaderKey = null;
     let viaNext = false;
+    let viaSkippedHeaderKey = false;
 
     if (this.headerKeyReceive) {
       try {
@@ -451,6 +453,7 @@ export class DoubleRatchetSession {
         try {
           header = await decryptHeader(entry.headerKey, frame);
           matchedHeaderKey = entry.headerKey;
+          viaSkippedHeaderKey = true;
           break;
         } catch {}
       }
@@ -476,6 +479,10 @@ export class DoubleRatchetSession {
       const matchedHeaderKeyId = uint8ToBase64(matchedHeaderKey);
       const cached = this._takeSkippedKey(matchedHeaderKeyId, header.n);
       if (cached) return await this._decryptWith(frame, cached.messageKey, header.n);
+      // A header that only an old generation's key opens belongs to that retired chain. If its
+      // message key isn't cached, it was already used or evicted -- it must not fall through to
+      // the current receive chain, where an old counter could force up to maxSkip derivations.
+      if (viaSkippedHeaderKey) throw new Error("Message key already used or unavailable");
 
       if (viaNext) {
         await this._skipReceiveKeys(header.pn); // no-op when there's no receive chain yet

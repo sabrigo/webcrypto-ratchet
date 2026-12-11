@@ -1,9 +1,17 @@
 {
   "name": "webcrypto-ratchet",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "PQXDH-style key agreement + Hybrid Double Ratchet (X25519 + ML-KEM-768 at every ratchet step) session encryption, built on the standard WebCrypto API plus @noble/post-quantum for the ML-KEM steps WebCrypto doesn't yet support.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sabrigo/webcrypto-ratchet.git"
+  },
+  "homepage": "https://github.com/sabrigo/webcrypto-ratchet#readme",
+  "bugs": {
+    "url": "https://github.com/sabrigo/webcrypto-ratchet/issues"
+  },
   "main": "src/index.js",
   "exports": {
     ".": "./src/index.js"
@@ -17,7 +25,7 @@
   },
   "keywords": [
     "double-ratchet",
-    "triple-ratchet",
+    "hybrid-double-ratchet",
     "pqxdh",
     "x3dh",
     "ml-kem",

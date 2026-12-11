@@ -1,0 +1,104 @@
+{
+  "description": "Known-answer vectors for src/kdf.js, computed by test/vectors/generate.py (Python hashlib/hmac). Inputs are fixed byte patterns.",
+  "handshakeRootSecret": [
+    {
+      "name": "with one-time prekey",
+      "dhOutputs": [
+        "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+        "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f"
+      ],
+      "pqSharedSecret": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+      "contextInfo": "vector-context-1",
+      "initiatorIdentityPublic": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "recipientIdentityPublic": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "secret": "7d8e891ab4c7abd00b529d79f1d324631187c8ad25a9fad041250ff7974dce03"
+    },
+    {
+      "name": "without one-time prekey",
+      "dhOutputs": [
+        "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+        "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        ""
+      ],
+      "pqSharedSecret": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+      "contextInfo": "vector-context-1",
+      "initiatorIdentityPublic": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "recipientIdentityPublic": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "secret": "f86e3a5739429bb1fd39f3caf88da48b328c2b7ca6258530d7c5c10ae3d0d4f5"
+    },
+    {
+      "name": "non-ASCII context string",
+      "dhOutputs": [
+        "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+        "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f"
+      ],
+      "pqSharedSecret": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+      "contextInfo": "café-ü-中",
+      "initiatorIdentityPublic": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "recipientIdentityPublic": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "secret": "f85be8aee9e77d337acd91a0404415fa22a466cbe8d9a9970552a1c3496ef88b"
+    },
+    {
+      "name": "identity keys swapped by role",
+      "dhOutputs": [
+        "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+        "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f"
+      ],
+      "pqSharedSecret": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+      "contextInfo": "vector-context-1",
+      "initiatorIdentityPublic": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "recipientIdentityPublic": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "secret": "4e24d095fea59d1b0b57607a4ecc5e2a26cfe0632d7b05a5367bf153152d68e9"
+    }
+  ],
+  "bootstrapHeaderKeys": [
+    {
+      "sharedSecret": "7d8e891ab4c7abd00b529d79f1d324631187c8ad25a9fad041250ff7974dce03",
+      "sharedHka": "2920d67c1a7212d3decac95ce5e6fc08a80cce099af6012b00c11f89e30ef0d5",
+      "sharedNhkb": "47ca77f84be02840829c0a0e021c1813f67e48520e884b392dc63db1ea317be6"
+    }
+  ],
+  "kdfRootHE": [
+    {
+      "rootKey": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "dhOutput": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "pqSharedSecret": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "root": "409d6cd26aec7f104a823307a568bd2b322e5acd9bc3da7bd374048f8dcb7a3a",
+      "chain": "0f56cf263a29a3a83f0bee709ebed894fd87373a80e46965e4651e937f9e20af",
+      "nextHeaderKey": "9d78ae61dab49822272d7ac5d4bc6516f98a1f4f59139f0ac83279ed8b08ca2f"
+    }
+  ],
+  "kdfChainBytes": [
+    {
+      "chainKey": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+      "counter": 0,
+      "messageKey": "7bd587f35e4e9d4805689541ef10e2ba9def18a3a4b470709f6e8e402a52d33a",
+      "nextChain": "53d325c4ce9a6c587008d195736961537f69fa68332ef1aa9c8b87a0e13fc775"
+    },
+    {
+      "chainKey": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+      "counter": 1,
+      "messageKey": "7dd2443b4005f58166c193ec6604f8de961acae2fbe3f53df4e15b205d71ca13",
+      "nextChain": "55760e24e189194fd34f01a10b9823a5060f4098ed7e4936cf3789247c546cdc"
+    },
+    {
+      "chainKey": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+      "counter": 10,
+      "messageKey": "1c08762a2fc5922d053b77e0d6272d699b5d9382972cc8deee54ef4045714a05",
+      "nextChain": "664a99070de1c5e0e6e3be823f305d6cc828717cf6b5ae49c75a832bae0ff7be"
+    },
+    {
+      "chainKey": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+      "counter": 4294967295,
+      "messageKey": "2c32fadccc0291a4c41e5482d538036cab9ff83c9ebac654b455629b93d247d3",
+      "nextChain": "a1a4748286b8f5a8afb7ed5ca0d1d31c2a4c33e37e04cd4ee6aa8636a02b2d79"
+    }
+  ]
+}

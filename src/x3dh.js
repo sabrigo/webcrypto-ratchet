@@ -8,28 +8,13 @@
 // Both the signed prekey's and the PQ prekey's signatures are checked before use. Callers pass
 // already-decoded CryptoKey/Uint8Array material -- this module has no opinion on wire format
 // (base64, JSON shape, etc.), that's the caller's job.
-import { dh, hkdf, sha256, bytes, concatBytes, verifyBytes } from "./primitives.js";
+import { dh, verifyBytes } from "./primitives.js";
+import { handshakeRootSecret } from "./kdf.js";
 import { generatePqKeyPair, pqEncapsulate, pqDecapsulate } from "./pq.js";
 
 /** Generates a fresh ML-KEM-768 keypair for use as a signed PQ prekey. Sign publicKey with your
  * Ed25519 identity key (same as a signed prekey) before publishing it. */
 export const generatePqPreKeyPair = generatePqKeyPair;
-
-const IDENTITY_KEY_LENGTH = 32; // X25519 raw public key
-
-// The X3DH spec binds AD = Encode(IK_initiator) || Encode(IK_recipient) into the protocol so
-// that a secret can only ever be interpreted as belonging to one ordered pair of identities --
-// closing unknown-key-share attacks where a MITM convinces one party they're talking to someone
-// else without breaking any DH. The identity keys already enter the DH outputs (dh1/dh2), but
-// folding them into the KDF *by role* is what pins WHO is initiator and WHO is recipient. Both
-// fields are fixed-length, so concatenation is unambiguous without length prefixes.
-async function x3dhRootSecret(dhOutputs, pqSharedSecret, contextInfo, initiatorIdentityPublic, recipientIdentityPublic) {
-  if (initiatorIdentityPublic.length !== IDENTITY_KEY_LENGTH) throw new Error("Invalid initiator identity key length");
-  if (recipientIdentityPublic.length !== IDENTITY_KEY_LENGTH) throw new Error("Invalid recipient identity key length");
-  const salt = await sha256(bytes(`pqxdh-v2:${contextInfo}`));
-  const info = concatBytes(bytes("webcrypto-ratchet-pqxdh-root-v2"), initiatorIdentityPublic, recipientIdentityPublic);
-  return hkdf(concatBytes(...dhOutputs, pqSharedSecret), salt, info, 32);
-}
 
 /**
  * @param {object} params
@@ -74,7 +59,7 @@ export async function deriveSecretAsInitiator({
   const dh4 = peerOneTimePreKeyPublicRaw ? await dh(ephemeralPrivateKey, peerOneTimePreKeyPublicRaw) : new Uint8Array();
   const { cipherText: pqCipherText, sharedSecret: pqSharedSecret } = pqEncapsulate(peerPqPreKeyPublic);
 
-  const secret = await x3dhRootSecret(
+  const secret = await handshakeRootSecret(
     [dh1, dh2, dh3, dh4],
     pqSharedSecret,
     contextInfo,
@@ -114,7 +99,7 @@ export async function deriveSecretAsRecipient({
   const dh4 = oneTimePreKeyPrivateKey ? await dh(oneTimePreKeyPrivateKey, peerEphemeralPublicKeyRaw) : new Uint8Array();
   const pqSharedSecret = pqDecapsulate(pqCipherText, pqPreKeySecretKey);
 
-  return x3dhRootSecret(
+  return handshakeRootSecret(
     [dh1, dh2, dh3, dh4],
     pqSharedSecret,
     contextInfo,
