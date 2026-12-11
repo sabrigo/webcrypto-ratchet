@@ -218,6 +218,8 @@ console.log(text(plaintext)); // "hello"
   which is independently audited. If you need a more established and independently reviewed implementation,
   consider `libsignal` instead (native Node module only; it has no official
   browser build — see [How it compares](#how-it-compares)).
+- **Written with AI assistance.** AI coding tools helped write the code, tests and documentation
+  (`.claude/` and `CLAUDE.md` are their configuration). I made every design decision and own all of it.
 - **Header encryption protects metadata, not content.** Message content was already fully
   confidential via AES-256-GCM before this was added — encrypting `{dh, pqEk, pqCt, pn, n}`
   additionally hides message cadence and ratchet timing from anyone who sees the wire frames. It
